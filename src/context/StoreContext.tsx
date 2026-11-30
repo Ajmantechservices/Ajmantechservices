@@ -2544,7 +2544,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (!catErr && Array.isArray(dbCats)) {
         setCategories(mergeWithMainCategories(dbCats, latestProducts));
       }
-      showToast('Catalog synchronized with Supabase!', 'success');
+      
     } catch (e) {
       console.warn('Catalog refresh error:', e);
     }
