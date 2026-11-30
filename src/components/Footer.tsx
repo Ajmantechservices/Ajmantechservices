@@ -19,13 +19,14 @@ import {
   CreditCard,
   Building,
   Lock,
+  KeyRound,
 } from 'lucide-react';
 import { ViewState } from '../types';
 
 import { MAIN_CATEGORIES } from '../data/categories';
 
 export const Footer: React.FC = () => {
-  const { navigateTo, storeSettings, openWhatsApp, categories, isAdmin } = useStore();
+  const { navigateTo, storeSettings, openWhatsApp, categories, isAdmin, currentUser } = useStore();
 
   const handleCategoryClick = (catSlug: string) => {
     navigateTo('shop', { categorySlug: catSlug });
@@ -331,15 +332,15 @@ export const Footer: React.FC = () => {
           <div className="flex flex-wrap items-center gap-2">
             <span>© {new Date().getFullYear()} AjmanTech Services Nigeria Ltd. All Rights Reserved.</span>
             <span className="text-amber-300 font-medium hidden sm:inline">• “Let There Be Light”</span>
-            {isAdmin && (
+            {(!currentUser || isAdmin) && (
               <button
                 id="footer-admin-lock-btn"
-                onClick={() => navigateTo('admin')}
-                className="opacity-60 hover:opacity-100 transition-opacity p-1 text-amber-300 hover:text-amber-400 cursor-pointer inline-flex items-center ml-0.5"
-                title="Admin Access"
-                aria-label="Admin Portal"
+                onClick={() => navigateTo(isAdmin ? 'admin' : 'admin-login')}
+                className="opacity-65 hover:opacity-100 transition-opacity p-1 text-amber-300 hover:text-amber-400 cursor-pointer inline-flex items-center ml-0.5"
+                title={isAdmin ? 'Admin Control Center' : 'Admin Sign In'}
+                aria-label={isAdmin ? 'Admin Portal' : 'Admin Sign In'}
               >
-                <Lock className="w-3.5 h-3.5" />
+                <KeyRound className="w-3.5 h-3.5" />
               </button>
             )}
           </div>
