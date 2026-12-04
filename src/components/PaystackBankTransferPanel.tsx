@@ -152,6 +152,11 @@ export const PaystackBankTransferPanel: React.FC<PaystackBankTransferPanelProps>
     setIsRegenerating(true);
     try {
       const amount = order.total ?? order.totalAmount ?? details?.amount ?? 0;
+      const compactItems = (order.items || []).map((item) => ({
+        ...item,
+        image: item.image?.startsWith('data:') ? '' : item.image,
+        productImage: item.productImage?.startsWith('data:') ? '' : item.productImage,
+      }));
       const res = await fetch('/api/paystack/bank-transfer', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -163,14 +168,21 @@ export const PaystackBankTransferPanel: React.FC<PaystackBankTransferPanelProps>
           customerEmail: order.customer?.email || order.customerEmail || '',
           customerPhone: order.customer?.phone || order.customerPhone || '',
           deliveryAddress: order.deliveryAddress || order.customer || {},
-          items: order.items || [],
+          items: compactItems,
           totalAmount: amount,
         }),
       });
-      const data = await res.json();
+      const rawText = await res.text().catch(() => '');
+      let data: any = null;
+      try {
+        data = rawText ? JSON.parse(rawText) : null;
+      } catch {
+        data = null;
+      }
       if (!res.ok || !data?.success || !data?.bankTransfer) {
         showToast(
-          data?.error || 'Could not generate a new temporary virtual account.',
+          data?.error ||
+            `Could not generate a new temporary virtual account (HTTP ${res.status}).`,
           'error'
         );
         return;

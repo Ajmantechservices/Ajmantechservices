@@ -389,20 +389,22 @@ export const CheckoutView: React.FC = () => {
     if (paymentMethod === 'bank_transfer') {
       setIsSubmitting(true);
       try {
-        const orderItems = cart.map((c) => ({
-          productId: c.product.id,
-          title: c.product.name,
-          productName: c.product.name,
-          price: c.product.discountPrice ?? c.product.price,
-          quantity: c.quantity,
-          image:
-            c.product.images?.[0] ||
-            'https://images.unsplash.com/photo-1543198126-a8ad8e47fb22?q=80&w=600&auto=format&fit=crop',
-          productImage:
-            c.product.images?.[0] ||
-            'https://images.unsplash.com/photo-1543198126-a8ad8e47fb22?q=80&w=600&auto=format&fit=crop',
-          variant: c.selectedVariant,
-        }));
+        const orderItems = cart.map((c) => {
+          const primaryImg = c.product.images?.[0] || '';
+          const safeImg = primaryImg.startsWith('data:')
+            ? ''
+            : primaryImg ||
+              'https://images.unsplash.com/photo-1543198126-a8ad8e47fb22?q=80&w=600&auto=format&fit=crop';
+          return {
+            productId: c.product.id,
+            title: c.product.name,
+            productName: c.product.name,
+            price: c.product.discountPrice ?? c.product.price,
+            quantity: c.quantity,
+            image: safeImg,
+            variant: c.selectedVariant,
+          };
+        });
 
         const response = await fetch('/api/paystack/bank-transfer', {
           method: 'POST',
@@ -431,12 +433,18 @@ export const CheckoutView: React.FC = () => {
           }),
         });
 
-        const data = await response.json().catch(() => null);
+        const rawText = await response.text().catch(() => '');
+        let data: any = null;
+        try {
+          data = rawText ? JSON.parse(rawText) : null;
+        } catch {
+          data = null;
+        }
         if (!response.ok || !data?.success || !data?.bankTransfer || !data?.order) {
-          showToast(
-            data?.error || 'Could not initialize Paystack bank transfer. Please try again.',
-            'error'
-          );
+          const detailedError =
+            data?.error ||
+            `Paystack bank transfer initialization failed (HTTP ${response.status}). Please try again.`;
+          showToast(detailedError, 'error');
           return;
         }
 

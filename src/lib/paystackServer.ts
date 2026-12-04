@@ -430,6 +430,7 @@ export async function createPaystackBankTransferOrder(
   statusCode: number;
   success: boolean;
   error?: string;
+  errorCode?: string;
   order?: ServerOrderRecord;
   bankTransfer?: BankTransferDetails;
   persistedToSupabase?: boolean;
@@ -533,14 +534,29 @@ export async function createPaystackBankTransferOrder(
 
   const paystackPayload: any = await paystackRes.json().catch(() => null);
   if (!paystackRes.ok || !paystackPayload?.status) {
+    const gatewayCode = String(
+      paystackPayload?.code || paystackPayload?.type || `HTTP_${paystackRes.status}`
+    ).trim();
     const gatewayMsg =
       paystackPayload?.message ||
       paystackPayload?.data?.message ||
-      `Paystack charge initialization failed (${paystackRes.status}).`;
+      `Paystack charge initialization failed (HTTP ${paystackRes.status}).`;
+
+    console.error('[Paystack Charge Error]', {
+      endpoint: 'POST /charge',
+      httpStatus: paystackRes.status,
+      errorCode: gatewayCode,
+      message: gatewayMsg,
+      orderNumber,
+      reference,
+      amountKobo,
+    });
+
     return {
       statusCode: paystackRes.status >= 400 && paystackRes.status < 500 ? paystackRes.status : 502,
       success: false,
       error: gatewayMsg,
+      errorCode: gatewayCode,
     };
   }
 
@@ -561,11 +577,21 @@ export async function createPaystackBankTransferOrder(
   const note = String(bt?.note || data?.display_text || '').trim();
 
   if (!accountNumber || !bankName) {
+    console.error('[Paystack Charge Missing Virtual Account]', {
+      endpoint: 'POST /charge',
+      httpStatus: paystackRes.status,
+      gatewayStatus: data?.status,
+      gatewayResponse: data?.gateway_response,
+      orderNumber,
+      reference,
+    });
     return {
       statusCode: 502,
       success: false,
       error:
+        data?.gateway_response ||
         'Paystack did not return temporary virtual bank account details. Confirm "Pay with Bank Transfer" is enabled in your Paystack Dashboard.',
+      errorCode: 'MISSING_BANK_TRANSFER_DETAILS',
     };
   }
 

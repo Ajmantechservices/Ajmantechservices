@@ -33,9 +33,10 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
-  // Body parsing & JSON (preserve rawBody for Paystack HMAC-SHA512 webhook verification)
+  // Body parsing & JSON (10mb limit for cart payloads; preserve rawBody for Paystack HMAC-SHA512 webhook verification)
   app.use(
     express.json({
+      limit: '10mb',
       verify: (req: any, _res, buf) => {
         req.rawBody = buf;
       },
@@ -374,6 +375,7 @@ async function startServer() {
         return res.status(result.statusCode).json({
           success: false,
           error: result.error,
+          errorCode: result.errorCode,
         });
       }
 
@@ -456,6 +458,22 @@ async function startServer() {
       console.error('[Paystack Transfer Status Error]:', err);
       return res.status(500).json({ error: 'Unable to check transfer status.' });
     }
+  });
+
+  // Structured JSON error handler for /api/* routes (prevents HTML 413/500 pages from masking API errors)
+  app.use('/api', (err: any, _req: express.Request, res: express.Response, next: express.NextFunction) => {
+    if (!err) return next();
+    const status = Number(err.status || err.statusCode) || 500;
+    const errorCode = err.type || err.code || 'SERVER_ERROR';
+    console.error(`[AjmanTech API Error] status=${status} code=${errorCode} message=${err?.message || 'Unknown error'}`);
+    return res.status(status).json({
+      success: false,
+      error:
+        status === 413
+          ? 'Order payload exceeded server request size limit. Please retry.'
+          : err?.message || 'Unexpected server error processing API request.',
+      errorCode,
+    });
   });
 
   // Vite middleware for development vs Static assets for production
