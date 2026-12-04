@@ -200,7 +200,7 @@ export const OfficialReceiptModal: React.FC<OfficialReceiptModalProps> = ({
               </div>
               <div className="text-[11px] text-slate-600 space-y-0.5 pt-1">
                 <p>Payment Method: <strong className="uppercase text-slate-800">{order.paymentMethod.replace(/_/g, ' ')}</strong></p>
-                <p>Channel: <strong>{order.paymentChannel || (order.paymentMethod === 'card' ? 'Paystack Card Gateway' : 'Zenith Bank Transfer')}</strong></p>
+                <p>Channel: <strong>{order.paymentChannel || (order.paymentMethod === 'card' ? 'Paystack Card Gateway' : order.paymentMethod === 'bank_transfer' ? 'Paystack Bank Transfer' : 'Pay on Delivery')}</strong></p>
                 <p>Payment Ref: <span className="font-mono text-slate-900 font-bold">{transactionRef}</span></p>
               </div>
             </div>

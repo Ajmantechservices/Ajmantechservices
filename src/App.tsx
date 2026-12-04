@@ -21,6 +21,7 @@ import { CheckoutView } from './views/CheckoutView';
 import { OrderSuccessView } from './views/OrderSuccessView';
 import { TrackOrderView } from './views/TrackOrderView';
 import { CustomerAccountView } from './views/CustomerAccountView';
+import { ResetPasswordView } from './views/ResetPasswordView';
 import { WishlistView } from './views/WishlistView';
 import { AdminDashboardView } from './views/AdminDashboardView';
 import { AdminLoginView } from './views/AdminLoginView';
@@ -84,6 +85,8 @@ const MainRouter: React.FC = () => {
         return isAdmin ? <TrackOrderView /> : <AdminLoginView />;
       case 'account':
         return <CustomerAccountView />;
+      case 'reset-password':
+        return <ResetPasswordView />;
       case 'wishlist':
         return currentUser ? <WishlistView /> : <CustomerAccountView />;
       case 'services-portal':

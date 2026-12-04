@@ -348,7 +348,7 @@ export const Footer: React.FC = () => {
           <div className="flex items-center gap-3 text-blue-200 text-[11px]">
             <span className="flex items-center gap-1">
               <Building className="w-3.5 h-3.5 text-blue-300" />
-              Direct Bank Transfer (Zenith Bank)
+              Paystack Bank Transfer
             </span>
             <span>•</span>
             <span className="flex items-center gap-1">

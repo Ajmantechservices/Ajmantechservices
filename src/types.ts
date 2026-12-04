@@ -132,6 +132,22 @@ export interface OrderItem {
   productImage?: string;
 }
 
+export interface BankTransferDetails {
+  bankName: string;
+  accountNumber: string;
+  accountName: string;
+  reference: string;
+  amount: number;
+  amountKobo?: number;
+  currency?: string;
+  expiresAt: string;
+  gatewayStatus: 'pending' | 'paid' | 'expired' | 'failed' | 'abandoned';
+  note?: string;
+  failureReason?: string;
+  assignedAt?: string;
+  updatedAt?: string;
+}
+
 export interface Order {
   id: string;
   userId?: string | null;
@@ -166,10 +182,12 @@ export interface Order {
   total: number;
   totalAmount?: number;
   paymentMethod: PaymentMethod;
-  paymentStatus: 'pending' | 'paid' | 'verified';
+  paymentStatus: 'pending' | 'paid' | 'verified' | 'expired' | 'failed' | 'abandoned';
   paymentReference?: string;
   paymentChannel?: string;
   paidAt?: string;
+  paymentExpiresAt?: string;
+  bankTransferDetails?: BankTransferDetails;
   status: OrderStatus;
   trackingHistory: TrackingStep[];
   createdAt: string;
@@ -340,6 +358,7 @@ export type ViewState =
   | 'checkout'
   | 'order-success'
   | 'account'
+  | 'reset-password'
   | 'track-order'
   | 'wishlist'
   | 'services-portal'

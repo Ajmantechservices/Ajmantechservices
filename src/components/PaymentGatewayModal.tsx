@@ -32,15 +32,13 @@ interface PaymentGatewayModalProps {
   }) => void;
 }
 
-type PaymentChannel = 'card' | 'transfer' | 'ussd';
+type PaymentChannel = 'card' | 'ussd';
 
 export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
   isOpen,
   onClose,
   amount,
   customerEmail,
-  customerName,
-  customerPhone,
   onPaymentSuccess,
 }) => {
   const { formatNaira, showToast } = useStore();
@@ -56,23 +54,8 @@ export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
   const [otpCode, setOtpCode] = useState('');
   const [cardType, setCardType] = useState<'mastercard' | 'visa' | 'verve' | 'unknown'>('unknown');
 
-  // Bank Transfer Virtual Account State
-  const [transferTimer, setTransferTimer] = useState<number>(1799); // 30 mins
-  const [virtualAccount, setVirtualAccount] = useState<{
-    bankName: string;
-    accountNumber: string;
-    accountName: string;
-    expiresIn: string;
-  }>({
-    bankName: 'Zenith Bank PLC',
-    accountNumber: '9928' + Math.floor(100000 + Math.random() * 900000),
-    accountName: 'AjmanTech Services / Paystack',
-    expiresIn: '30:00 mins',
-  });
-
   // USSD State
   const [selectedBank, setSelectedBank] = useState('gtbank');
-  const [isCopied, setIsCopied] = useState(false);
   const [generatedRef, setGeneratedRef] = useState('');
 
   // Reset state on open
@@ -85,30 +68,8 @@ export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
       setCardPin('');
       setOtpCode('');
       setGeneratedRef('PSTK_TXN_' + Date.now().toString().slice(-8) + '_' + Math.floor(1000 + Math.random() * 9000));
-      setVirtualAccount({
-        bankName: 'Zenith Bank PLC',
-        accountNumber: '99' + Math.floor(10000000 + Math.random() * 90000000),
-        accountName: 'AjmanTech Services / Paystack',
-        expiresIn: '30:00 mins',
-      });
-      setTransferTimer(1800);
     }
   }, [isOpen]);
-
-  // Countdown timer for virtual account transfer
-  useEffect(() => {
-    if (!isOpen || activeChannel !== 'transfer' || transferTimer <= 0) return;
-    const interval = setInterval(() => {
-      setTransferTimer((prev) => (prev > 0 ? prev - 1 : 0));
-    }, 1000);
-    return () => clearInterval(interval);
-  }, [isOpen, activeChannel, transferTimer]);
-
-  const formatTimer = (seconds: number) => {
-    const mins = Math.floor(seconds / 60);
-    const secs = seconds % 60;
-    return `${mins.toString().padStart(2, '0')}:${secs.toString().padStart(2, '0')}`;
-  };
 
   if (!isOpen) return null;
 
@@ -203,14 +164,6 @@ export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
     }, 1500);
   };
 
-  // Transfer Verification
-  const handleVerifyTransfer = () => {
-    setStep('processing');
-    setTimeout(() => {
-      completeSuccess('Dedicated Virtual Account (Zenith Bank)');
-    }, 2000);
-  };
-
   // USSD Bank mapping
   const bankUssdMap: Record<string, { name: string; code: string }> = {
     gtbank: { name: 'GTBank', code: `*737*2*${Math.round(amount)}*4910#` },
@@ -243,9 +196,7 @@ export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
 
   const copyToClipboard = (text: string, label: string) => {
     navigator.clipboard?.writeText(text);
-    setIsCopied(true);
     showToast(`${label} copied to clipboard!`);
-    setTimeout(() => setIsCopied(false), 2500);
   };
 
   return (
@@ -313,22 +264,6 @@ export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
             >
               <CreditCard className="w-4 h-4" />
               <span>Card</span>
-            </button>
-
-            <button
-              type="button"
-              onClick={() => {
-                setActiveChannel('transfer');
-                setStep('details');
-              }}
-              className={`flex-1 py-2.5 px-2 rounded-2xl flex items-center justify-center gap-1.5 transition-all cursor-pointer ${
-                activeChannel === 'transfer'
-                  ? 'bg-white text-[#002D72] shadow-xs border border-slate-200/80'
-                  : 'text-slate-500 hover:text-slate-900'
-              }`}
-            >
-              <Building className="w-4 h-4" />
-              <span>Bank Transfer</span>
             </button>
 
             <button
@@ -591,70 +526,6 @@ export const PaymentGatewayModal: React.FC<PaymentGatewayModalProps> = ({
                 </form>
               )}
             </>
-          )}
-
-          {/* TAB B: BANK TRANSFER (DYNAMIC VIRTUAL ACCOUNT) */}
-          {activeChannel === 'transfer' && step === 'details' && (
-            <div className="space-y-4">
-              <div className="p-4 rounded-2xl bg-amber-50/70 border border-amber-200/80 space-y-2 text-xs">
-                <div className="flex items-center justify-between text-amber-900 font-bold">
-                  <span className="flex items-center gap-1.5">
-                    <Clock className="w-4 h-4 text-amber-700" />
-                    Temporary Virtual Account
-                  </span>
-                  <span className="font-mono bg-amber-200/60 px-2 py-0.5 rounded text-amber-950 font-extrabold">
-                    Expires in {formatTimer(transferTimer)}
-                  </span>
-                </div>
-                <p className="text-amber-800 text-[11px] font-light">
-                  Transfer exact amount to the dedicated Zenith Bank account below. Payment automatically verifies within 30 seconds of transfer!
-                </p>
-              </div>
-
-              {/* Virtual Account Card */}
-              <div className="bg-slate-50 border border-slate-200 rounded-3xl p-5 space-y-3">
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-slate-500 font-medium">Bank Name:</span>
-                  <span className="font-extrabold text-slate-900">{virtualAccount.bankName}</span>
-                </div>
-                <div className="flex justify-between items-center text-xs">
-                  <span className="text-slate-500 font-medium">Account Name:</span>
-                  <span className="font-bold text-slate-900">{virtualAccount.accountName}</span>
-                </div>
-                <div className="pt-2 border-t border-slate-200 flex justify-between items-center">
-                  <div>
-                    <span className="text-[10px] text-slate-400 uppercase tracking-wider block">
-                      Account Number
-                    </span>
-                    <span className="font-mono text-xl sm:text-2xl font-black text-[#0047AB] tracking-wider">
-                      {virtualAccount.accountNumber}
-                    </span>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() => copyToClipboard(virtualAccount.accountNumber, 'Virtual Account Number')}
-                    className="py-2 px-3 rounded-xl bg-white border border-slate-200 text-[#002D72] text-xs font-bold flex items-center gap-1.5 hover:bg-slate-100 cursor-pointer transition-colors shadow-2xs"
-                  >
-                    <Copy className="w-3.5 h-3.5" />
-                    Copy
-                  </button>
-                </div>
-              </div>
-
-              <div className="pt-2 space-y-2">
-                <button
-                  type="button"
-                  onClick={handleVerifyTransfer}
-                  className="w-full py-3.5 rounded-full bg-emerald-600 hover:bg-emerald-700 text-white font-extrabold text-xs shadow-lg transition-all flex items-center justify-center gap-2 cursor-pointer"
-                >
-                  <CheckCircle2 className="w-4 h-4" />
-                  <span>I Have Sent {formatNaira(amount)}</span>
-                </button>
-                <p className="text-[10px] text-slate-400 text-center font-light">
-                  Powered by NIBSS Instant Payments (NIP) Gateway
-                </p>
-              </div>
-            </div>
           )}
 
           {/* TAB C: USSD PAYMENTS */}

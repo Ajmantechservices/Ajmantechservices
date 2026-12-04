@@ -1,9 +1,15 @@
+import 'dotenv/config';
 import express from 'express';
 import path from 'path';
 import fs from 'fs';
 import { createServer as createViteServer } from 'vite';
 import { Resend } from 'resend';
 import { seedAdminUser, DEFAULT_ADMIN_EMAIL } from './src/lib/adminSeeder';
+import {
+  createPaystackBankTransferOrder,
+  handlePaystackWebhook,
+  getPaystackTransferStatus,
+} from './src/lib/paystackServer';
 
 // Global error handlers to prevent unhandled rejections from crashing the server
 process.on('uncaughtException', (err) => {
@@ -27,8 +33,14 @@ async function startServer() {
   const app = express();
   const PORT = Number(process.env.PORT) || 3000;
 
-  // Body parsing & JSON
-  app.use(express.json());
+  // Body parsing & JSON (preserve rawBody for Paystack HMAC-SHA512 webhook verification)
+  app.use(
+    express.json({
+      verify: (req: any, _res, buf) => {
+        req.rawBody = buf;
+      },
+    })
+  );
 
   // Same-origin / safe CORS middleware (never grant wildcard CORS to authenticated origins)
   app.use((req, res, next) => {
@@ -332,6 +344,117 @@ async function startServer() {
       return res.status(500).json({
         error: err?.message || 'Failed to send confirmation email',
       });
+    }
+  });
+
+  // 4. Paystack Temporary Bank Transfer Initialization (Server-Side Only)
+  app.post('/api/paystack/bank-transfer', async (req: express.Request, res: express.Response) => {
+    try {
+      const body = req.body || {};
+      const result = await createPaystackBankTransferOrder({
+        orderId: typeof body.orderId === 'string' ? body.orderId : undefined,
+        orderNumber: typeof body.orderNumber === 'string' ? body.orderNumber : undefined,
+        userId: typeof body.userId === 'string' && body.userId ? body.userId : null,
+        customerName: String(body.customerName || ''),
+        customerEmail: String(body.customerEmail || ''),
+        customerPhone: String(body.customerPhone || ''),
+        deliveryAddress: body.deliveryAddress || {},
+        deliveryNotes: typeof body.deliveryNotes === 'string' ? body.deliveryNotes : undefined,
+        items: Array.isArray(body.items) ? body.items : [],
+        subtotal: Number(body.subtotal ?? 0),
+        deliveryFee: Number(body.deliveryFee ?? 0),
+        discountAmount: Number(body.discountAmount ?? 0),
+        installationFee: Number(body.installationFee ?? 0),
+        totalAmount: Number(body.totalAmount ?? body.amount ?? 0),
+        promoCode: typeof body.promoCode === 'string' ? body.promoCode : undefined,
+        expiryMinutes: body.expiryMinutes ? Number(body.expiryMinutes) : 30,
+      });
+
+      if (!result.success) {
+        return res.status(result.statusCode).json({
+          success: false,
+          error: result.error,
+        });
+      }
+
+      return res.status(result.statusCode).json({
+        success: true,
+        order: {
+          id: result.order?.id,
+          orderNumber: result.order?.orderNumber,
+          reference: result.order?.reference,
+          paymentStatus: result.order?.paymentStatus,
+          status: result.order?.status,
+          totalAmount: result.order?.totalAmount,
+          paymentChannel: result.order?.paymentChannel,
+          trackingHistory: result.order?.trackingHistory,
+          createdAt: result.order?.createdAt,
+        },
+        bankTransfer: result.bankTransfer,
+        persistedToSupabase: result.persistedToSupabase,
+      });
+    } catch (err: any) {
+      console.error('[Paystack Bank Transfer Init Error]:', err);
+      return res.status(500).json({
+        success: false,
+        error: err?.message || 'Failed to initialize Paystack bank transfer.',
+      });
+    }
+  });
+
+  // 5. Paystack Webhook Endpoint (Verifies x-paystack-signature HMAC-SHA512 + amount + reference)
+  app.post('/api/paystack/webhook', async (req: express.Request, res: express.Response) => {
+    try {
+      const rawBody: Buffer | string = (req as any).rawBody || JSON.stringify(req.body || {});
+      const signatureHeader = req.headers['x-paystack-signature'];
+      const outcome = await handlePaystackWebhook({
+        rawBody,
+        signatureHeader,
+        parsedBody: req.body,
+      });
+
+      // Best-effort confirmation email when webhook verifies a successful bank transfer
+      if (
+        outcome.statusCode === 200 &&
+        outcome.body?.verified &&
+        outcome.matchedOrder?.customerEmail
+      ) {
+        const ord = outcome.matchedOrder;
+        const resendApiKey = process.env.RESEND_API_KEY || (process.env as any).VITE_RESEND_API_KEY;
+        if (resendApiKey && resendApiKey.startsWith('re_')) {
+          try {
+            const resend = new Resend(resendApiKey);
+            const fromEmail =
+              process.env.RESEND_FROM_EMAIL || 'AjmanTech Services <onboarding@resend.dev>';
+            await resend.emails.send({
+              from: fromEmail,
+              to: ord.customerEmail,
+              subject: `AjmanTech Order Confirmed: #${ord.orderNumber} [Bank Transfer Verified]`,
+              html: `<p>Dear ${escapeHtml(ord.customerName)},</p><p>Your Paystack bank transfer of <strong>₦${Number(ord.totalAmount || 0).toLocaleString('en-NG')}</strong> for order <strong>#${escapeHtml(ord.orderNumber)}</strong> (Ref: <code>${escapeHtml(ord.reference)}</code>) has been verified.</p><p>We are now preparing your items for dispatch.</p>`,
+            });
+          } catch (emailErr) {
+            console.warn('[Paystack Webhook Email Notice]:', emailErr);
+          }
+        }
+      }
+
+      return res.status(outcome.statusCode).json(outcome.body);
+    } catch (err: any) {
+      console.error('[Paystack Webhook Error]:', err);
+      return res.status(500).json({ error: 'Internal webhook processing error.' });
+    }
+  });
+
+  // 6. Safe Paystack Transfer Status Endpoint (Bound to orderNumber + reference)
+  app.get('/api/paystack/transfer-status', async (req: express.Request, res: express.Response) => {
+    try {
+      const orderNumber = String(req.query.orderNumber || '').trim();
+      const reference = String(req.query.reference || '').trim();
+      const outcome = await getPaystackTransferStatus(orderNumber, reference);
+      return res.status(outcome.statusCode).json(outcome.body);
+    } catch (err: any) {
+      console.error('[Paystack Transfer Status Error]:', err);
+      return res.status(500).json({ error: 'Unable to check transfer status.' });
     }
   });
 

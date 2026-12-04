@@ -6,7 +6,6 @@ import {
   CreditCard,
   Building,
   CheckCircle2,
-  Copy,
   Tag,
   ArrowLeft,
   Wrench,
@@ -15,8 +14,9 @@ import {
   Smartphone,
   Lock,
 } from 'lucide-react';
-import { PaymentMethod } from '../types';
+import { Order, PaymentMethod } from '../types';
 import { PaymentGatewayModal } from '../components/PaymentGatewayModal';
+import { PaystackBankTransferPanel } from '../components/PaystackBankTransferPanel';
 import PaystackPop from '@paystack/inline-js';
 import { supabase, isSupabaseConfigured, generateUuid } from '../lib/supabase';
 import { sendOrderConfirmationEmail } from '../services/emailService';
@@ -64,9 +64,9 @@ export const CheckoutView: React.FC = () => {
   // Promo Code
   const [promoCodeInput, setPromoCodeInput] = useState('');
   const [appliedPromo, setAppliedPromo] = useState<{ code: string; percent: number } | null>(null);
-  const [isCopied, setIsCopied] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isPaymentGatewayOpen, setIsPaymentGatewayOpen] = useState(false);
+  const [activeBankTransferOrder, setActiveBankTransferOrder] = useState<Order | null>(null);
 
   // Delivery Fee Calculation based on Nigerian State
   const calculateDeliveryFee = () => {
@@ -83,6 +83,58 @@ export const CheckoutView: React.FC = () => {
   const discountAmount = appliedPromo ? (cartSubtotal * appliedPromo.percent) / 100 : 0;
   const installationFee = includeInstallation ? 15000 : 0;
   const grandTotal = cartSubtotal - discountAmount + deliveryFee + installationFee;
+
+  if (activeBankTransferOrder) {
+    return (
+      <div id="checkout-bank-transfer-view" className="max-w-3xl mx-auto px-4 sm:px-6 py-8 sm:py-12 space-y-6">
+        <div className="flex items-center justify-between border-b border-slate-200 pb-4">
+          <button
+            type="button"
+            onClick={() =>
+              navigateTo('order-success', {
+                orderId: activeBankTransferOrder.id,
+                orderNumber: activeBankTransferOrder.orderNumber,
+                email: activeBankTransferOrder.customer.email,
+                token: activeBankTransferOrder.id,
+              })
+            }
+            className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#0047AB] hover:text-[#002D72] cursor-pointer"
+          >
+            View Order Summary & Receipt
+          </button>
+          <div className="flex items-center gap-2 text-xs font-bold text-emerald-700 bg-emerald-50 px-3.5 py-1.5 rounded-full border border-emerald-200">
+            <ShieldCheck className="w-4 h-4" />
+            Paystack Verified Checkout
+          </div>
+        </div>
+
+        <PaystackBankTransferPanel
+          order={activeBankTransferOrder}
+          onPaymentConfirmed={() =>
+            navigateTo('order-success', {
+              orderId: activeBankTransferOrder.id,
+              orderNumber: activeBankTransferOrder.orderNumber,
+              email: activeBankTransferOrder.customer.email,
+              token: activeBankTransferOrder.id,
+            })
+          }
+          onRegenerateTransfer={(updatedDetails, newReference) => {
+            setActiveBankTransferOrder((prev) =>
+              prev
+                ? {
+                    ...prev,
+                    paymentStatus: 'pending',
+                    paymentReference: newReference,
+                    paymentExpiresAt: updatedDetails.expiresAt,
+                    bankTransferDetails: updatedDetails,
+                  }
+                : prev
+            );
+          }}
+        />
+      </div>
+    );
+  }
 
   if (cart.length === 0) {
     return (
@@ -109,14 +161,6 @@ export const CheckoutView: React.FC = () => {
     } else {
       showToast('Invalid promo code. Try "AJMANLIGHT10"', 'error');
     }
-  };
-
-  const handleCopyBankDetails = () => {
-    const text = `Bank: ${storeSettings.bankDetails.bankName}\nAccount Name: ${storeSettings.bankDetails.accountName}\nAccount Number: ${storeSettings.bankDetails.accountNumber}`;
-    navigator.clipboard?.writeText(text);
-    setIsCopied(true);
-    showToast('Bank details copied to clipboard!');
-    setTimeout(() => setIsCopied(false), 3000);
   };
 
   const resolvePaystackPublicKey = (): string => {
@@ -291,7 +335,7 @@ export const CheckoutView: React.FC = () => {
     showToast('Payment is required to complete your order. Transaction was cancelled and no order was created.', 'error');
   };
 
-  const handleSubmitOrder = (e: React.FormEvent) => {
+  const handleSubmitOrder = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!fullName || !phone || !state || !city || !streetAddress) {
       showToast('Please fill in all required delivery fields.', 'error');
@@ -303,7 +347,7 @@ export const CheckoutView: React.FC = () => {
       return;
     }
 
-    // Paystack Instant Online Payment
+    // Paystack Instant Online Payment (Card / Inline)
     if (paymentMethod === 'card') {
       setIsSubmitting(true);
       const publicKey = resolvePaystackPublicKey();
@@ -336,12 +380,104 @@ export const CheckoutView: React.FC = () => {
         }
       }
 
-      // If no live public key is injected in preview environment, open secure simulated Paystack modal
+      // If no live public key is injected in preview environment, open simulated card/USSD modal
       setIsPaymentGatewayOpen(true);
       return;
     }
 
-    // Bank Transfer Order: persisted to Supabase with status 'placed' and payment_status 'pending' for admin verification
+    // Paystack Temporary Bank Transfer Account Flow
+    if (paymentMethod === 'bank_transfer') {
+      setIsSubmitting(true);
+      try {
+        const orderItems = cart.map((c) => ({
+          productId: c.product.id,
+          title: c.product.name,
+          productName: c.product.name,
+          price: c.product.discountPrice ?? c.product.price,
+          quantity: c.quantity,
+          image:
+            c.product.images?.[0] ||
+            'https://images.unsplash.com/photo-1543198126-a8ad8e47fb22?q=80&w=600&auto=format&fit=crop',
+          productImage:
+            c.product.images?.[0] ||
+            'https://images.unsplash.com/photo-1543198126-a8ad8e47fb22?q=80&w=600&auto=format&fit=crop',
+          variant: c.selectedVariant,
+        }));
+
+        const response = await fetch('/api/paystack/bank-transfer', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            userId: currentUser?.id || null,
+            customerName: fullName.trim(),
+            customerEmail: email.trim(),
+            customerPhone: phone.trim(),
+            deliveryAddress: {
+              fullName: fullName.trim(),
+              phone: phone.trim(),
+              streetAddress: streetAddress.trim(),
+              address: streetAddress.trim(),
+              city: city.trim(),
+              state: state.trim(),
+            },
+            deliveryNotes: deliveryNotes.trim() || undefined,
+            items: orderItems,
+            subtotal: Math.round(cartSubtotal),
+            deliveryFee: Math.round(deliveryFee),
+            discountAmount: Math.round(discountAmount),
+            installationFee: Math.round(installationFee),
+            totalAmount: Math.round(grandTotal),
+            promoCode: appliedPromo?.code,
+          }),
+        });
+
+        const data = await response.json().catch(() => null);
+        if (!response.ok || !data?.success || !data?.bankTransfer || !data?.order) {
+          showToast(
+            data?.error || 'Could not initialize Paystack bank transfer. Please try again.',
+            'error'
+          );
+          return;
+        }
+
+        const newOrder = createOrder({
+          id: data.order.id,
+          orderNumber: data.order.orderNumber,
+          userId: currentUser?.id || null,
+          customerName: fullName.trim(),
+          customerEmail: email.trim(),
+          customerPhone: phone.trim(),
+          deliveryAddress: {
+            fullName: fullName.trim(),
+            phone: phone.trim(),
+            state,
+            city,
+            streetAddress,
+          },
+          deliveryFee,
+          discountAmount,
+          paymentMethod: 'bank_transfer',
+          paymentStatus: 'pending',
+          paymentReference: data.bankTransfer.reference,
+          paymentChannel: 'Paystack Bank Transfer',
+          paymentExpiresAt: data.bankTransfer.expiresAt,
+          bankTransferDetails: data.bankTransfer,
+          appliedPromoCode: appliedPromo?.code,
+          notes: deliveryNotes,
+          installationRequested: includeInstallation,
+          skipDatabaseSync: Boolean(data.persistedToSupabase),
+        });
+
+        setActiveBankTransferOrder(newOrder);
+      } catch {
+        showToast('Network error initializing Paystack bank transfer.', 'error');
+      } finally {
+        setIsSubmitting(false);
+      }
+      return;
+    }
+
+    // Pay on Delivery Order
     setIsSubmitting(true);
     try {
       const newOrder = createOrder({
@@ -358,7 +494,7 @@ export const CheckoutView: React.FC = () => {
         },
         deliveryFee,
         discountAmount,
-        paymentMethod: 'bank_transfer',
+        paymentMethod: 'pay_on_delivery',
         paymentStatus: 'pending',
         appliedPromoCode: appliedPromo?.code,
         notes: deliveryNotes,
@@ -649,13 +785,13 @@ export const CheckoutView: React.FC = () => {
                       <span className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200">Mastercard</span>
                       <span className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200">Visa</span>
                       <span className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200">USSD</span>
-                      <span className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200">Zenith Transfer</span>
+                      <span className="bg-slate-100 px-2 py-0.5 rounded border border-slate-200">Bank Transfer</span>
                     </div>
                   </div>
                 )}
               </label>
 
-              {/* Option 2: Direct Bank Transfer */}
+              {/* Option 2: Paystack Temporary Bank Transfer Account */}
               <label
                 className={`flex flex-col p-4 rounded-2xl border-2 transition-all cursor-pointer ${
                   paymentMethod === 'bank_transfer'
@@ -675,41 +811,24 @@ export const CheckoutView: React.FC = () => {
                     />
                     <div>
                       <span className="font-bold text-[#002D72] text-xs sm:text-sm">
-                        Manual Direct Bank Transfer (Zenith Bank)
+                        Paystack Bank Transfer (Temporary Virtual Account)
                       </span>
-                      <p className="text-[11px] text-slate-500 font-light">Transfer manually and submit receipt on WhatsApp</p>
+                      <p className="text-[11px] text-slate-500 font-light">
+                        Get a unique, one-time bank account issued by Paystack for this order
+                      </p>
                     </div>
                   </div>
-                  <Building className="w-5 h-5 text-slate-600 shrink-0" />
+                  <Building className="w-5 h-5 text-[#0047AB] shrink-0" />
                 </div>
 
                 {paymentMethod === 'bank_transfer' && (
-                  <div className="mt-4 pt-3 border-t border-blue-200/60 bg-white p-4 rounded-2xl space-y-3 text-xs">
-                    <div className="flex items-center justify-between text-slate-700">
-                      <span className="text-slate-500">Bank Name:</span>
-                      <span className="font-bold text-slate-900">{storeSettings.bankDetails.bankName}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-700">
-                      <span className="text-slate-500">Account Name:</span>
-                      <span className="font-bold text-slate-900">{storeSettings.bankDetails.accountName}</span>
-                    </div>
-                    <div className="flex items-center justify-between text-slate-700">
-                      <span className="text-slate-500">Account Number:</span>
-                      <span className="font-mono font-extrabold text-[#0047AB] text-sm">
-                        {storeSettings.bankDetails.accountNumber}
-                      </span>
-                    </div>
-
-                    <button
-                      type="button"
-                      onClick={handleCopyBankDetails}
-                      className="w-full py-2.5 px-3 rounded-full bg-slate-100 hover:bg-slate-200 text-[#002D72] text-xs font-semibold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                      {isCopied ? 'Copied to Clipboard!' : 'Copy Bank Account Details'}
-                    </button>
-                    <p className="text-[10px] text-slate-400 text-center font-light">
-                      * After placing your order, send transfer proof to our official WhatsApp line for instant dispatch.
+                  <div className="mt-4 pt-3 border-t border-blue-200/60 bg-white p-4 rounded-2xl space-y-2 text-xs text-slate-600">
+                    <p className="font-semibold text-[#002D72] flex items-center gap-1.5">
+                      <ShieldCheck className="w-4 h-4 text-emerald-600 shrink-0" />
+                      <span>Automatic Webhook Verification</span>
+                    </p>
+                    <p className="text-[11px] leading-relaxed">
+                      Click <strong>Place Order &amp; Generate Transfer Account</strong> below to create a unique Paystack temporary bank account for your exact order total. Your payment confirms automatically once your transfer clears.
                     </p>
                   </div>
                 )}
@@ -851,11 +970,20 @@ export const CheckoutView: React.FC = () => {
               className="w-full py-3.5 px-6 rounded-full bg-[#0047AB] hover:bg-[#002D72] active:bg-blue-900 text-white font-extrabold text-sm shadow-xl hover:shadow-blue-700/25 transition-all flex items-center justify-center gap-2 cursor-pointer disabled:opacity-50"
             >
               {isSubmitting ? (
-                <span>Processing Order...</span>
+                <span>
+                  {paymentMethod === 'bank_transfer'
+                    ? 'Generating Paystack Transfer Account...'
+                    : 'Processing Order...'}
+                </span>
               ) : paymentMethod === 'card' ? (
                 <>
                   <CreditCard className="w-5 h-5 text-amber-300" />
                   <span>Pay with Paystack ({formatNaira(grandTotal)})</span>
+                </>
+              ) : paymentMethod === 'bank_transfer' ? (
+                <>
+                  <Building className="w-5 h-5 text-amber-300" />
+                  <span>Generate Bank Transfer Account ({formatNaira(grandTotal)})</span>
                 </>
               ) : (
                 <>

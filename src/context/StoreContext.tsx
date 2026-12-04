@@ -9,6 +9,7 @@ import {
   Order,
   OrderItem,
   OrderStatus,
+  BankTransferDetails,
   UserAccount,
   UserAddress,
   AdminCustomerOverview,
@@ -177,7 +178,8 @@ interface StoreContextType {
   createOrder: (orderData: Partial<Order> & Record<string, any>) => Order;
   updateOrderStatus: (orderId: string, status: OrderStatus, note?: string) => void;
   rejectOrder: (orderId: string, reason?: string) => void;
-  updateOrderPaymentStatus: (orderId: string, paymentStatus: 'pending' | 'paid' | 'verified', paymentReference?: string, paymentChannel?: string) => void;
+  updateOrderPaymentStatus: (orderId: string, paymentStatus: 'pending' | 'paid' | 'verified' | 'expired' | 'failed' | 'abandoned', paymentReference?: string, paymentChannel?: string) => void;
+  syncOrderTransferState: (orderNumber: string, updates: { paymentStatus: Order['paymentStatus']; orderStatus?: OrderStatus; paymentReference?: string; paymentChannel?: string; paidAt?: string | null; bankTransferDetails?: BankTransferDetails }) => void;
   getOrderByIdOrNumber: (identifier: string) => Order | undefined;
   trackOrderSecure: (orderNumber: string, emailOrRef: string) => Promise<Order | null>;
   searchAdminOrders: (query: string) => Promise<Order[]>;
@@ -306,7 +308,11 @@ const mapDbOrderRow = (o: any): Order => {
     totalAmount: Number(o.total_amount || 0),
     paymentMethod: o.payment_method || 'bank_transfer',
     paymentStatus: o.payment_status || 'pending',
-    paymentReference: o.reference || undefined,
+    paymentReference: o.reference || o.bank_transfer_details?.reference || undefined,
+    paymentChannel: o.payment_channel || undefined,
+    paidAt: o.paid_at || undefined,
+    paymentExpiresAt: o.payment_expires_at || o.bank_transfer_details?.expiresAt || undefined,
+    bankTransferDetails: o.bank_transfer_details || undefined,
     status: o.status || 'placed',
     trackingHistory: Array.isArray(o.tracking_history) ? o.tracking_history : [],
     createdAt: o.created_at ? String(o.created_at).split('T')[0] : new Date().toISOString().split('T')[0],
@@ -455,6 +461,13 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       if (path === '/shop' || path === '/products' || path === '/product') return 'shop';
       if (path === '/services') return 'services';
       if (path === '/account') return 'account';
+      if (path === '/reset-password' || path.startsWith('/reset-password')) return 'reset-password';
+      if (
+        typeof window.location.hash === 'string' &&
+        window.location.hash.toLowerCase().includes('type=recovery')
+      ) {
+        return 'reset-password';
+      }
       if (path === '/wishlist') return 'wishlist';
       if (path === '/track' || path === '/track/' || path === '/track-order' || path.startsWith('/track')) return 'track-order';
     }
@@ -770,7 +783,11 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
     const authSub =
       isSupabaseConfigured() && supabase
         ? supabase.auth.onAuthStateChange((event) => {
-            if (event === 'SIGNED_OUT') {
+            if (event === 'PASSWORD_RECOVERY') {
+              if (!isMounted) return;
+              setCurrentView('reset-password');
+              setIsAuthChecking(false);
+            } else if (event === 'SIGNED_OUT') {
               if (!isMounted) return;
               setIsAdmin(false);
               setCurrentUser(null);
@@ -919,6 +936,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       else if (path === '/shop' || path === '/products') setCurrentView('shop');
       else if (path === '/services') setCurrentView('services');
       else if (path === '/account') setCurrentView('account');
+      else if (path === '/reset-password' || path.startsWith('/reset-password')) setCurrentView('reset-password');
       else if (path === '/wishlist') setCurrentView('wishlist');
       else if (path === '/track' || path === '/track/' || path === '/track-order' || path.startsWith('/track')) setCurrentView('track-order');
       else if (path === '/') setCurrentView('home');
@@ -1039,6 +1057,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       else if (view === 'admin-dashboard') targetPath = '/admin/dashboard';
       else if (view === 'admin-signup') targetPath = '/admin/signup';
       else if (view === 'account') targetPath = '/account';
+      else if (view === 'reset-password') targetPath = '/reset-password';
       else if (view === 'wishlist') targetPath = '/wishlist';
       else if (view === 'shop') targetPath = '/shop';
       else if (view === 'services') targetPath = '/services';
@@ -1414,6 +1433,8 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       paymentReference,
       paymentChannel,
       paidAt,
+      paymentExpiresAt: orderData.paymentExpiresAt || orderData.bankTransferDetails?.expiresAt,
+      bankTransferDetails: orderData.bankTransferDetails,
       includesInstallation: Boolean(orderData.includesInstallation || orderData.installationRequested),
       installationRequested: Boolean(orderData.includesInstallation || orderData.installationRequested),
       installationFee: installFee,
@@ -1514,7 +1535,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
 
   const updateOrderPaymentStatus = (
     orderId: string,
-    paymentStatus: 'pending' | 'paid' | 'verified',
+    paymentStatus: 'pending' | 'paid' | 'verified' | 'expired' | 'failed' | 'abandoned',
     paymentReference?: string,
     paymentChannel?: string
   ) => {
@@ -1544,7 +1565,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
             ...order,
             paymentStatus,
             paymentReference: paymentReference || order.paymentReference || `AJM_MANUAL_${Date.now()}`,
-            paymentChannel: paymentChannel || order.paymentChannel || 'Zenith Bank Transfer',
+            paymentChannel: paymentChannel || order.paymentChannel || 'Paystack Bank Transfer',
             paidAt: paymentStatus !== 'pending' ? (order.paidAt || new Date().toISOString()) : order.paidAt,
             status: paymentStatus !== 'pending' && order.status === 'placed' ? 'confirmed' : order.status,
             trackingHistory: updatedHistory,
@@ -1571,6 +1592,54 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
       severity: paymentStatus === 'verified' || paymentStatus === 'paid' ? 'success' : 'info',
     });
     showToast(`Order payment status updated to "${paymentStatus.toUpperCase()}"!`, 'success');
+  };
+
+  const syncOrderTransferState = (
+    orderNumber: string,
+    updates: {
+      paymentStatus: Order['paymentStatus'];
+      orderStatus?: OrderStatus;
+      paymentReference?: string;
+      paymentChannel?: string;
+      paidAt?: string | null;
+      bankTransferDetails?: BankTransferDetails;
+    }
+  ) => {
+    const applyUpdate = (order: Order): Order => {
+      if (order.orderNumber !== orderNumber) return order;
+      const isConfirmed = updates.paymentStatus === 'paid' || updates.paymentStatus === 'verified';
+      const confirmedTime = updates.paidAt
+        ? new Date(updates.paidAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        : new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+
+      const updatedHistory = (order.trackingHistory || []).map((step) => {
+        if (step.status === 'confirmed' && isConfirmed) {
+          return {
+            ...step,
+            title: 'Payment Confirmed & Verified',
+            description: `Paystack bank transfer verified via webhook (${updates.paymentReference || order.paymentReference || 'Paystack'}).`,
+            timestamp: confirmedTime,
+            completed: true,
+          };
+        }
+        return step;
+      });
+
+      return {
+        ...order,
+        paymentStatus: updates.paymentStatus,
+        status: updates.orderStatus || (isConfirmed && (order.status === 'placed' || order.status === 'pending') ? 'confirmed' : order.status),
+        paymentReference: updates.paymentReference || order.paymentReference,
+        paymentChannel: updates.paymentChannel || order.paymentChannel,
+        paidAt: updates.paidAt || order.paidAt,
+        paymentExpiresAt: updates.bankTransferDetails?.expiresAt || order.paymentExpiresAt,
+        bankTransferDetails: updates.bankTransferDetails || order.bankTransferDetails,
+        trackingHistory: updatedHistory,
+      };
+    };
+
+    setOrders((prev) => prev.map(applyUpdate));
+    setActiveOrderForSuccess((prev) => (prev && prev.orderNumber === orderNumber ? applyUpdate(prev) : prev));
   };
 
   const updateOrderStatus = (orderId: string, status: OrderStatus, note?: string) => {
@@ -2665,6 +2734,7 @@ export const StoreProvider: React.FC<{ children: ReactNode }> = ({ children }) =
         updateOrderStatus,
         rejectOrder,
         updateOrderPaymentStatus,
+        syncOrderTransferState,
         getOrderByIdOrNumber,
         trackOrderSecure,
         searchAdminOrders,

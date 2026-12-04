@@ -428,6 +428,99 @@ export async function signOutWithSupabase(): Promise<void> {
   }
 }
 
+export async function sendPasswordResetEmail(
+  email: string
+): Promise<{ success: boolean; message: string }> {
+  if (!supabase || !isSupabaseConfigured()) {
+    return {
+      success: false,
+      message: 'Supabase authentication is not configured.',
+    };
+  }
+
+  const cleanEmail = email.trim();
+  if (!cleanEmail) {
+    return {
+      success: false,
+      message: 'Please enter your registered email address.',
+    };
+  }
+
+  try {
+    const redirectTo =
+      typeof window !== 'undefined'
+        ? `${window.location.origin}/reset-password`
+        : undefined;
+
+    const { error } = await supabase.auth.resetPasswordForEmail(cleanEmail, {
+      redirectTo,
+    });
+
+    if (error) {
+      return {
+        success: false,
+        message: error.message || 'Unable to send password recovery email.',
+      };
+    }
+
+    return {
+      success: true,
+      message:
+        'If an account exists for that email address, a password recovery link has been sent. Please check your inbox and spam folder.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Network error while sending password recovery email.',
+    };
+  }
+}
+
+export async function updatePasswordAfterRecovery(
+  newPassword: string
+): Promise<{ success: boolean; message: string }> {
+  if (!supabase || !isSupabaseConfigured()) {
+    return {
+      success: false,
+      message: 'Supabase authentication is not configured.',
+    };
+  }
+
+  try {
+    const { data: sessionData, error: sessionError } = await supabase.auth.getSession();
+    if (sessionError || !sessionData?.session) {
+      return {
+        success: false,
+        message:
+          'Your password recovery session has expired or is invalid. Please request a new password reset link.',
+      };
+    }
+
+    const { error } = await supabase.auth.updateUser({
+      password: newPassword,
+    });
+
+    if (error) {
+      return {
+        success: false,
+        message: error.message || 'Unable to update your password.',
+      };
+    }
+
+    await supabase.auth.signOut();
+
+    return {
+      success: true,
+      message: 'Your password has been updated successfully. You can now sign in with your new password.',
+    };
+  } catch (err: any) {
+    return {
+      success: false,
+      message: err?.message || 'Network error while updating your password.',
+    };
+  }
+}
+
 export async function updateCustomerProfileInSupabase(
   userId: string,
   updates: {

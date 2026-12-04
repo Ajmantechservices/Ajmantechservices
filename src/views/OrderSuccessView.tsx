@@ -18,6 +18,7 @@ import {
 } from 'lucide-react';
 import { OfficialReceiptModal } from '../components/OfficialReceiptModal';
 import { PaymentGatewayModal } from '../components/PaymentGatewayModal';
+import { PaystackBankTransferPanel } from '../components/PaystackBankTransferPanel';
 
 export const OrderSuccessView: React.FC = () => {
   const {
@@ -27,7 +28,6 @@ export const OrderSuccessView: React.FC = () => {
     formatNaira,
     navigateTo,
     openWhatsApp,
-    storeSettings,
     updateOrderPaymentStatus,
     isAdmin,
   } = useStore();
@@ -138,15 +138,18 @@ export const OrderSuccessView: React.FC = () => {
             </div>
           </div>
         </div>
+      ) : order.paymentMethod === 'bank_transfer' ? (
+        /* Live Paystack Temporary Bank Transfer Panel */
+        <PaystackBankTransferPanel order={order} />
       ) : (
-        /* Pending Bank Transfer Card with Pay Now Option */
-        <div className="p-5 sm:p-6 rounded-3xl bg-amber-50 border border-amber-200 text-xs space-y-4 shadow-xs">
+        /* Pay on Delivery Pending Banner */
+        <div className="p-5 sm:p-6 rounded-3xl bg-amber-50 border border-amber-200 text-xs space-y-3 shadow-xs">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div className="flex items-center gap-2.5 font-bold text-amber-900 text-sm">
-              <Building className="w-5 h-5 text-amber-700" />
-              <span>Direct Bank Transfer Pending</span>
+              <Truck className="w-5 h-5 text-amber-700" />
+              <span>Pay on Delivery Selected</span>
               <span className="px-2.5 py-0.5 rounded-full bg-amber-200/70 text-amber-950 text-[10px] font-extrabold font-mono uppercase">
-                AWAITING PAYMENT
+                {order.paymentStatus || 'PENDING'}
               </span>
             </div>
             <button
@@ -154,30 +157,12 @@ export const OrderSuccessView: React.FC = () => {
               className="py-2 px-4 rounded-full bg-[#0047AB] hover:bg-[#002D72] text-white font-bold text-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer self-start sm:self-auto shadow-xs"
             >
               <CreditCard className="w-3.5 h-3.5" />
-              <span>Pay Online via Card / USSD Now</span>
+              <span>Pay Online via Card / USSD Instead</span>
             </button>
           </div>
-
           <p className="text-amber-800 font-light">
-            Please transfer <strong>{formatNaira(grandTotal)}</strong> to our official corporate account below or click the button above to pay instantly:
+            Amount due upon parcel inspection: <strong>{formatNaira(grandTotal)}</strong>.
           </p>
-
-          <div className="p-4 bg-white rounded-2xl border border-amber-200/80 space-y-2 font-medium text-slate-800">
-            <div className="flex justify-between">
-              <span className="text-slate-500">Bank Name:</span>
-              <span className="font-bold">{storeSettings.bankDetails.bankName}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Account Name:</span>
-              <span className="font-bold">{storeSettings.bankDetails.accountName}</span>
-            </div>
-            <div className="flex justify-between">
-              <span className="text-slate-500">Account Number:</span>
-              <span className="font-mono font-extrabold text-[#0047AB] text-sm">
-                {storeSettings.bankDetails.accountNumber}
-              </span>
-            </div>
-          </div>
         </div>
       )}
 
