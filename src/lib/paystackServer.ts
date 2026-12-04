@@ -111,6 +111,7 @@ export function getSupabaseAdminClient(override?: SupabaseClient | null): Supaba
   ).trim();
   const serviceRoleKey = (
     process.env.SUPABASE_SERVICE_ROLE_KEY ||
+    process.env.SUPABASE_SERVICE_KEY ||
     process.env.SUPABASE_KEY ||
     ''
   ).trim();
@@ -543,7 +544,7 @@ export async function createPaystackBankTransferOrder(
       `Paystack charge initialization failed (HTTP ${paystackRes.status}).`;
 
     console.error('[Paystack Charge Error]', {
-      endpoint: 'POST /charge',
+      requestedUrl: 'https://api.paystack.co/charge',
       httpStatus: paystackRes.status,
       errorCode: gatewayCode,
       message: gatewayMsg,
@@ -731,6 +732,11 @@ export async function handlePaystackWebhook(
   }
 
   const supabaseAdmin = getSupabaseAdminClient(deps.supabaseAdmin);
+  if (!supabaseAdmin && deps.supabaseAdmin === undefined) {
+    console.warn(
+      '[Paystack Webhook] SUPABASE_SERVICE_ROLE_KEY or SUPABASE_URL missing; falling back to in-memory registry.'
+    );
+  }
   const order = await findOrderByReference(supabaseAdmin, reference);
 
   if (!order) {
